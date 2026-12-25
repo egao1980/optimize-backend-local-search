@@ -1,6 +1,6 @@
 # optimize-backend-local-search
 
-A heuristic backend for [optimize-protocol](https://github.com/egao1980/optimize-protocol) 0.7.0: local search as seeded, resumable anytime runs. Three strategies: hill climbing with restarts, simulated annealing and late acceptance. Pure Lisp, exact rational arithmetic, no native library; it depends on `optimize-protocol` only.
+A heuristic backend for [optimize-protocol](https://github.com/egao1980/optimize-protocol) 0.7.1: local search as seeded, resumable anytime runs. Three strategies: hill climbing with restarts, simulated annealing and late acceptance. Pure Lisp, exact rational arithmetic, no native library; it depends on `optimize-protocol` only.
 
 **It proves nothing.** A run answers `:feasible` (a point of the problem, checked exactly by the protocol) or `:budget` (it found none). It never answers `:optimal`, `:infeasible` or `:unbounded`, and it reports no bound of its own. It has no tolerance, gap or "good enough" option: whether an answer will do is the caller's acceptance criteria (`optimize-protocol/acceptance`), which are also what stops a run.
 
@@ -306,7 +306,8 @@ Without a bound nothing says how near an answer is, and `*bounded-criteria*` doe
 ;;   held (not (:unsure))
 ;;   held (not (:coarse))
 ;;   failed (:bounded)
-;;     no (:measured :gap 0 ?lo ?hi)")
+;;     no (:measured :gap 0 ?lo ?hi)
+;;     no (:status :optimal)")
 ```
 
 ## Moves and hints
