@@ -57,7 +57,7 @@ variable is its place, from 0, in the declaration order."
 declaration order, breaks each by."
   ;; The one piece of the protocol's logic the backend has of its own: the
   ;; protocol exports which rows a point breaks, not by how much. It goes when
-  ;; optimize-protocol exports the amounts (to be filed there).
+  ;; optimize-protocol exports the amounts (optimize-protocol#27, item 4).
   (let ((numbers (map 'simple-vector #'cdr point)))
     (loop for (relation right . terms) in (scorer-rows scorer)
           for left = (loop for (place . coefficient) in terms
