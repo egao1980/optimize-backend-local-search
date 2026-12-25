@@ -36,7 +36,8 @@
                (:file "moves")
                (:file "objectives")
                (:file "anytime")
-               (:file "bounds"))
+               (:file "bounds")
+               (:file "review"))
   :perform (test-op (o c)
                     (unless (symbol-call :optimize-backend-local-search/tests
                                          :run-tests)
