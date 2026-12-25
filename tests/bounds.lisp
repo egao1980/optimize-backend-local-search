@@ -119,7 +119,9 @@
                       "  held (not (:unsure))"
                       "  held (not (:coarse))"
                       "  failed (:bounded)"
-                      "    no (:measured :gap 0 ?lo ?hi)")))
+                      "    no (:measured :gap 0 ?lo ?hi)"
+                      ;; optimize-protocol 0.7.1: a proven optimum is bounded too
+                      "    no (:status :optimal)")))
     ;; the backend reports no bound of its own
     (let ((run (make-run (cargo-problem) :backend (backend))))
       (advance run :budget 100)

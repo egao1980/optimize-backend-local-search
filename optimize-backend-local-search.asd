@@ -1,9 +1,9 @@
 (defsystem "optimize-backend-local-search"
-  :version "0.1.0"
+  :version "0.1.1"
   :description "optimize-protocol backend: heuristic local search (hill climbing with restarts, simulated annealing, late acceptance) as seeded anytime runs, pure Lisp"
   :author "Nikolai Matiushev"
   :license "MIT"
-  :depends-on ((:version "optimize-protocol" "0.7.0"))
+  :depends-on ((:version "optimize-protocol" "0.7.1"))
   :serial t
   :pathname "src"
   :components ((:file "package")
@@ -16,13 +16,13 @@
   :in-order-to ((test-op (test-op "optimize-backend-local-search/tests"))))
 
 (defsystem "optimize-backend-local-search/tests"
-  :version "0.1.0"
+  :version "0.1.1"
   :description "Tests of optimize-backend-local-search, and the heuristic conformance suite of optimize-protocol on each of its strategies"
   :author "Nikolai Matiushev"
   :license "MIT"
   :depends-on ("optimize-backend-local-search"
-               (:version "optimize-protocol/conformance" "0.7.0")
-               (:version "optimize-protocol/acceptance" "0.7.0")
+               (:version "optimize-protocol/conformance" "0.7.1")
+               (:version "optimize-protocol/acceptance" "0.7.1")
                (:version "optimize-backend-simplex" "0.3.0")
                (:version "rove" "0.15.1"))
   :serial t
