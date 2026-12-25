@@ -7,8 +7,9 @@
 ;;; Rules of this file.
 ;;; - Options are read when the backend is made, by MAKE-LOCAL-SEARCH-BACKEND
 ;;;   and by MAKE-INSTANCE alike: a value outside its type is a TYPE-ERROR
-;;;   there, never later in a run. The check is CHECK-TYPE on the slots, in
-;;;   SHARED-INITIALIZE, so REINITIALIZE-INSTANCE is checked too.
+;;;   there, never later in a run. The check is CHECK-TYPE on the initargs, in
+;;;   SHARED-INITIALIZE before any is stored, so REINITIALIZE-INSTANCE is
+;;;   checked too and a refused one leaves the backend as it was.
 ;;; - An option is kept as given and read back by its reader.
 ;;; - No float is an option: the temperature is a rational.
 ;;; - There is no tolerance, gap or "good enough" option. That is the caller's
@@ -46,16 +47,33 @@ positive integer."))
   (:documentation "A heuristic backend of optimize-protocol: local search as
 seeded anytime runs. Its answers are :FEASIBLE or :BUDGET, never a proof."))
 
-(defmethod shared-initialize :after ((backend local-search-backend) slot-names &key)
-  "Read the options of BACKEND: a value outside its type is a TYPE-ERROR."
-  (declare (ignore slot-names))
-  (with-slots (strategy patience kick temperature half-life history) backend
-    (check-type strategy strategy)
-    (check-type patience (or null (integer 1)))
-    (check-type kick (integer 1))
-    (check-type temperature (rational (0)))
-    (check-type half-life (integer 1))
-    (check-type history (integer 1))))
+(defun checked-option (key value)
+  "VALUE, or what STORE-VALUE gives in its place, when it is of the type of the
+option KEY, else a TYPE-ERROR. The value of another initarg is passed as it
+is."
+  (case key
+    (:strategy
+     (check-type value strategy "a strategy (:STRATEGY)"))
+    (:patience
+     (check-type value (or null (integer 1)) "a positive integer or NIL (:PATIENCE)"))
+    (:kick
+     (check-type value (integer 1) "a positive integer (:KICK)"))
+    (:temperature
+     (check-type value (rational (0)) "a positive rational (:TEMPERATURE)"))
+    (:half-life
+     (check-type value (integer 1) "a positive integer (:HALF-LIFE)"))
+    (:history
+     (check-type value (integer 1) "a positive integer (:HISTORY)")))
+  value)
+
+(defmethod shared-initialize :around ((backend local-search-backend) slot-names
+                                      &rest initargs)
+  "Read the options before any is stored: a value outside its type is a
+TYPE-ERROR, and BACKEND is as it was."
+  (apply #'call-next-method backend slot-names
+         (loop for (key value) on initargs by #'cddr
+               collect key
+               collect (checked-option key value))))
 
 (defun make-local-search-backend (&key (strategy :hill-climbing) (patience 50) (kick 4)
                                     (temperature 1) (half-life 100) (history 20))

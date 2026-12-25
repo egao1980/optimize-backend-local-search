@@ -116,3 +116,30 @@ counted from 1, and at no other."
       (ok (signals (run-advance run :budget 1) 'optimize-error))
       (advance run :budget 1)
       (ok (equal (run-nearest run) '((x . 4)))))))
+
+(deftest an-observer-that-leaves-loses-no-incumbent
+  ;; the other side of the rule: the protocol recorded the point before it
+  ;; called the observer, so a point as good is not news
+  (let* ((trail '())
+         (run (scripted-run (make-watch '((:set x 5) (:set x 5) (:set x 7) (:set x 4)))
+                            (line-problem #'identity)
+                            :hint '((x . 9))
+                            :on-improve (lambda (solution)
+                                          (push (solution-objective solution) trail)
+                                          (error 'flaky-objective)))))
+    (ok (flaky-p run :budget 100))
+    (ok (flaky-p run :budget 100))
+    (ok (eql (objective-of run) 5))
+    (ok (flaky-p run :budget 100))
+    (ok (eq (reason-of run :budget 100) :finished))
+    (ok (equal (reverse trail) '(9 5 4)))))
+
+(deftest a-refuted-bound-that-leaves-loses-no-incumbent
+  (let ((run (scripted-run (make-watch '((:set x 5) (:set x 5) (:set x 4)))
+                           (line-problem #'identity)
+                           :hint '((x . 9)) :bound 6)))
+    (ok (signals (advance run :budget 100) 'optimize-refuted-bound))
+    (ok (eql (objective-of run) 5))
+    (ok (eq (reason-of run :budget 100) :finished))
+    (ok (eql (run-improvements run) 3))
+    (ok (eql (objective-of run) 4))))

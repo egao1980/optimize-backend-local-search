@@ -14,6 +14,9 @@
 ;;;   writes no slot; it only draws from the run's generator, which is one
 ;;;   object for the whole run. Committing is one block of assignments that
 ;;;   calls nothing of the caller's. Only then is the protocol told.
+;;; - The run and the protocol agree on what was reported: a report the
+;;;   protocol did not record because a condition left it was none
+;;;   (REPORT-NEWS). The step stays committed.
 ;;; - Every random choice is a draw from one RANDOM-SOURCE made from the seed
 ;;;   of the run. No CL:RANDOM.
 ;;; - Exact rationals in every decision: no float, no EXP, no tolerance.
@@ -21,8 +24,8 @@
 ;;;   point that breaks nothing goes to REPORT-INCUMBENT; while there is
 ;;;   none, the least-violating point goes to REPORT-NEAREST. Only news is
 ;;;   reported: strictly better, or strictly nearer.
-;;; - Evaluation through PROBLEM-OBJECTIVE-VALUE, moves through PROPOSE-MOVE
-;;;   and APPLY-MOVE, rows through PROBLEM-ROWS: no private evaluator, no
+;;; - Objectives through PROBLEM-OBJECTIVE-VALUE, moves through PROPOSE-MOVE
+;;;   and APPLY-MOVE, rows from PROBLEM-ROWS (read once, src/score.lisp): no
 ;;;   private table of moves.
 ;;; - In RUN-ADVANCE, per step and in this order: the budget
 ;;;   (SIGNAL-BUDGET-EXCEEDED), the deadline (RUN-DEADLINE-PASSED-P), the step.
@@ -38,6 +41,8 @@
    (half-life :initarg :half-life :reader search-half-life)
    (sources :initarg :sources :reader search-sources :type simple-vector
             :documentation "The sources of moves, in the order given.")
+   (scorer :initarg :scorer :reader search-scorer :type scorer
+           :documentation "The rows and the sense of the problem, read once.")
    (start :initarg :start :reader search-start
           :documentation "The point the first step looks at.")
    ;; Where the search stands: written by the commit of a step only.
@@ -63,7 +68,8 @@ the candidate.")
             :documentation "Late acceptance: the length of the history until
 the first step, then a simple vector of that many scores. NIL for another
 strategy.")
-   ;; What was reported: written by REPORT-NEWS only, before it reports.
+   ;; What was reported: written by REPORT-NEWS only, before it reports,
+   ;; and put back when the report is left before the protocol recorded it.
    (best-cost :initform nil :accessor search-best-cost
               :documentation "The cost of the last point reported as an
 incumbent; NIL while there is none.")
@@ -85,14 +91,11 @@ nothing and evaluates nothing. The options are those BACKEND has now."
                    :history (when (eq strategy :late-acceptance)
                               (local-search-history backend))
                    :sources (coerce moves 'simple-vector)
+                   :scorer (make-scorer problem)
                    :start (start-point problem hint)
                    :random (make-random-source seed))))
 
 ;;; A step: decide, commit, report.
-
-(defun objective-p (problem)
-  "True when PROBLEM has an objective."
-  (and (problem-objective-terms problem) t))
 
 (defun next-point (run problem random)
   "The point the next step of RUN looks at: (values kind point found-p). KIND
@@ -163,32 +166,43 @@ score is SCORE, leaves it. Calls nothing that can signal."
   "Tell the protocol of POINT, just looked at, when it is news: an incumbent
 when it breaks nothing and costs less than every one before; else, while
 there is no incumbent, the nearest when it breaks less than every one before.
-True when the protocol says to stop now."
+True when the protocol says to stop now. A report that is left before the
+protocol recorded POINT (its evaluation of the objective signalled) was none."
   (let ((broken (score-broken score))
         (cost (score-cost score))
         (best (search-best-cost run))
-        (least (search-least-broken run)))
-    (cond ((zerop broken)
-           (when (or (null best) (< cost best))
-             (setf (search-best-cost run) cost)
-             (report-incumbent run point)))
-          ((and (null best) (or (null least) (< broken least)))
-           (setf (search-least-broken run) broken)
-           (report-nearest run point)
-           nil))))
+        (least (search-least-broken run))
+        (improvements (run-improvements run))
+        (returned-p nil))
+    (unwind-protect
+         (multiple-value-prog1
+             (cond ((zerop broken)
+                    (when (or (null best) (< cost best))
+                      (setf (search-best-cost run) cost)
+                      (report-incumbent run point)))
+                   ((and (null best) (or (null least) (< broken least)))
+                    (setf (search-least-broken run) broken)
+                    (report-nearest run point)
+                    nil))
+           (setf returned-p t))
+      ;; An observer that leaves does so after the protocol counted the point.
+      (unless (or returned-p (> (run-improvements run) improvements))
+        (setf (search-best-cost run) best
+              (search-least-broken run) least)))))
 
 (defun take-step (run)
   "One step of RUN: :FINISHED when there is nothing more to do (that was no
 step), :STOP when the point was reported and the protocol says to stop, else
 :STEP."
   (let ((problem (run-problem run))
-        (random (search-random run)))
-    (if (and (search-best-cost run) (not (objective-p problem)))
+        (random (search-random run))
+        (scorer (search-scorer run)))
+    (if (and (search-best-cost run) (null (scorer-sense scorer)))
         :finished
         (multiple-value-bind (kind point found-p) (next-point run problem random)
           (if (not found-p)
               :finished
-              (let* ((score (point-score problem point))
+              (let* ((score (point-score scorer point))
                      (taken-p (or (not (eq kind :move))
                                   (candidate-taken-p run score random))))
                 (commit-step run kind point score taken-p)

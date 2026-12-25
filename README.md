@@ -72,6 +72,15 @@ The options are read when the backend is made, by the constructor and by `make-i
 ;; => (1.5 (RATIONAL (0)))
 ```
 
+`reinitialize-instance` reads them the same way, before it stores any: a backend that was refused an option is as it was.
+
+```lisp
+(let ((backend (make-local-search-backend :kick 2)))
+  (list (handler-case (reinitialize-instance backend :kick 0) (type-error () :refused))
+        (local-search-kick backend)))
+;; => (:REFUSED 2)
+```
+
 An option of another strategy than the backend's is kept and has no effect. A backend holds options only: one backend serves any number of runs, each with its own state.
 
 ## How it searches
@@ -81,7 +90,7 @@ One **step** looks at one point: one call of the objective by the backend (the p
 - **Bounds are kept, rows are searched through.** Every point is put inside the bounds first (an integer by `round`, then into its range). A point is scored by what it breaks, the sum over the rows of the amounts, and then by its objective. Only a point that breaks nothing is reported as an incumbent.
 - **Exact.** Every number the search compares is a rational: no float, no `exp`, no tolerance. A float from a black-box function is read as its exact value.
 - **Seeded.** Every random choice is a draw from one generator made from the run's seed. The same problem, options, seed, hint and moves give the same run on every implementation.
-- **When no source has a move** at the point the search stands at, the run is finished. A problem without an objective is finished at its first point.
+- **When no source has a move** at the point the search stands at, the run is finished, and advancing it again takes no step. So a source of your own must answer `nil` only when it has no move at that point at all, never for "nothing this time": the first such `nil` ends the run, whatever is left of the budget (below, "Moves and hints"). A problem without an objective is finished at its first point.
 
 ### Hill climbing with restarts (the default)
 
@@ -125,6 +134,56 @@ A history of `history` scores, all the start's at first. At move step `k` a cand
 (try :strategy :late-acceptance :history 1)
 ;; => (3 ((X . 2)) (:STEPS 200 :ACCEPTED 103 :IMPROVEMENTS 3 :RESTARTS 0))
 ```
+
+### Which strategy
+
+Start with the default. The numbers are the mean relative gap to the exact optimum over generated problems and three seeds, after 1,000 and 10,000 steps, options at their defaults:
+
+| Problem | Hill climbing | Annealing | Late acceptance |
+| --- | --- | --- | --- |
+| knapsack, 12 items | 0.053, 0.003 | 0.054, 0.028 | 0.101, 0.101 |
+| covering, 12 sets × 10 rows | 0.020, 0 | 0.028, 0.013 | 0.146, 0.146 |
+| assignment 4 × 4 (8 equalities) | 0.239, 0 | 0.109, 0.066 | 0.519, 0.519 |
+
+- **Hill climbing with restarts** keeps improving with the budget and was the best of the three at 10,000 steps on each family. With `:patience nil` it stops at the first local optimum.
+- **Annealing** also improves with the budget, more slowly, and does well when feasibility has to be climbed to on a small budget. **Choose `:temperature` relative to the differences of your objective**: a candidate worse by `Δ` is taken with the chance `T / (T + Δ)`, so the default of 1 suits costs that differ by about 1. With costs in the thousands it takes almost nothing worse and is hill climbing without restarts (below).
+- **Late acceptance** converges: once its history holds the score of a local optimum it takes nothing worse again, and it has no restarts, so more steps do not help (its two numbers are equal) and the run spends its budget without finishing. It gave the worst answers of the three from 1,000 steps on.
+
+The two valleys above, and the same landscape in other units; how many of 20 seeds reach the lower valley:
+
+```lisp
+(defun valleys-k (x) (* 1000 (valleys x)))
+
+(defun reached (function &rest options)
+  (let ((problem (make-problem :variables '((x :kind :integer :lower 0 :upper 10))
+                               :objective `(:minimize (:function ,function (x))))))
+    (loop for seed below 20
+          count (zerop (solution-objective
+                        (solve problem :backend (apply #'make-local-search-backend options)
+                                       :seed seed :budget 2000))))))
+
+(list (reached 'valleys   :strategy :annealing)
+      (reached 'valleys-k :strategy :annealing)                      ; the default temperature, 1
+      (reached 'valleys-k :strategy :annealing :temperature 1000)
+      (reached 'valleys-k))                                          ; hill climbing, no units to choose
+;; => (8 0 8 17)
+```
+
+## What it is not for: equalities over real variables
+
+Rows are searched through, not solved, and the built-in moves of a real variable (`:nudge`) are steps of its range divided by powers of two. A point that satisfies an equality over reals may lie off that grid, and is then **never** found, however large the budget:
+
+```lisp
+(let ((run (make-run (make-problem :variables '((c :lower 0 :upper 10))
+                                   :constraints '((:constraint half (= c 1/2)))
+                                   :objective '(:minimize c))
+                     :backend (make-local-search-backend) :seed 1)))
+  (list (solution-status (advance run :budget 20000))
+        (multiple-value-list (run-nearest run))))
+;; => (:BUDGET (((C . 255/512)) (HALF)))
+```
+
+The answer is honest: `:budget`, not "infeasible", and `run-nearest` has the least-violating point and the rows it breaks. For such a problem use an exact backend, eliminate a variable by the equality, or give the run a source of moves that keeps the row and a hint that satisfies it. Equalities over integers and Booleans are met by the built-in moves in the ordinary way.
 
 ## A run stopped by acceptance criteria, and resumed
 
@@ -252,7 +311,7 @@ Without a bound nothing says how near an answer is, and `*bounded-criteria*` doe
 
 ## Moves and hints
 
-A neighbourhood is passed to the run with `:moves`: built-in sources (`:flip`, `:step`, `:swap`, `:nudge`), functions of `(problem values random)`, or objects with a `propose-move` method. A hint is where the search starts. `:swap` moves keep a permutation a permutation:
+A neighbourhood is passed to the run with `:moves`: built-in sources (`:flip`, `:step`, `:swap`, `:nudge`), functions of `(problem values random)`, or objects with a `propose-move` method. A hint is where the search starts. `:swap` moves keep a permutation a permutation when the variables have the same bounds (with different ones a swapped value is put inside the bounds of its new variable, and may change):
 
 ```lisp
 (defun disorder (&rest order)
@@ -272,6 +331,33 @@ A neighbourhood is passed to the run with `:moves`: built-in sources (`:flip`, `
     (list reason (run-steps run) (solution-objective solution) (solution-values solution))))
 ;; => (:ACCEPTED 40 0 ((P1 . 1) (P2 . 2) (P3 . 3) (P4 . 4) (P5 . 5)))
 ```
+
+A source of your own that says `nil` for "nothing this time" ends the run, here after 9 of 2,000 steps. Let it propose another move instead:
+
+```lisp
+(let ((run (make-run *cargo* :backend (make-local-search-backend) :seed 1
+                             :moves (list (lambda (problem values random)
+                                            (if (zerop (random-integer random 10))
+                                                nil
+                                                (propose-move :flip problem values random)))))))
+  (list (nth-value 1 (advance run :budget 2000)) (run-steps run)))
+;; => (:FINISHED 9)
+```
+
+## What a step costs
+
+The cost of a step grows in proportion to the variables plus the terms of the rows. Boolean variables, a linear objective over all of them, `:flip` moves, the default backend; SBCL 2.6.11 on one Windows workstation:
+
+| Variables, rows × terms | A step without a new incumbent | A climb, most steps a new incumbent |
+| --- | --- | --- |
+| 10, no rows | 8 µs, 5 KB | 9 µs, 5 KB |
+| 10, 10 × 5 | 8 µs, 5 KB | 7 µs, 5 KB |
+| 100, no rows | 72 µs, 46 KB | 56 µs, 49 KB |
+| 100, 100 × 10 | 61 µs, 46 KB | 71 µs, 47 KB |
+| 1,000, no rows | 0.73 ms, 0.57 MB | 2.0 ms, 1.1 MB |
+| 1,000, 1,000 × 10 | 0.78 ms, 0.57 MB | 2.3 ms, 1.1 MB |
+
+The second column is the first 200 steps (100 with rows) from all zeros at 1,000 variables: the protocol checks every incumbent exactly and makes a solution of it. A black-box objective adds its own time, once a step and once more per incumbent.
 
 ## Statistics
 
@@ -315,7 +401,7 @@ The protocol refuses by name, with `optimize-unsupported` and the restart `use-b
 ;; => (:EXACT)
 ```
 
-An advance that nothing would end is `optimize-unlimited-run` (above). Conditions of a black-box objective pass through unchanged: `optimize-black-box-error` for a value that is not a finite real, the function's own condition, `undefined-function`; the answer of the run is as it stood. Advancing a run again after such a condition is not specified.
+An advance that nothing would end is `optimize-unlimited-run` (above). Conditions of a black-box objective pass through unchanged: `optimize-black-box-error` for a value that is not a finite real, the function's own condition, `undefined-function`; the answer of the run is as it stood. The contract does not specify what advancing such a run again does. In this version the search goes on from a consistent state: a step whose own evaluation signalled is not counted, though its draws are spent, so the run is no longer the run of its seed; a point whose evaluation signalled while it was reported as the incumbent counts as not reported, and the next point better than the answer the run has is reported as usual.
 
 There is no `backend-solve` method, on purpose: a search that proves nothing would answer "no core" for a problem it merely found no point of. What `infeasible-core` and `make-session` signal on an `:anytime` backend is the protocol's to say.
 
