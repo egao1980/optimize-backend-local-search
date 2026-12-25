@@ -8,6 +8,10 @@
   :pathname "src"
   :components ((:file "package")
                (:file "backend")
+               (:file "score")
+               (:file "box")
+               (:file "moves")
+               (:file "strategies")
                (:file "run"))
   :in-order-to ((test-op (test-op "optimize-backend-local-search/tests"))))
 
